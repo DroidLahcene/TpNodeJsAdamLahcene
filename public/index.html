@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Title</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"
+          integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
+            integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI"
+            crossorigin="anonymous"></script>
+    <style>
+
+        body {
+            font-family: sans-serif;
+        }
+
+
+        .messages {
+            height: 500px;
+            overflow-y: scroll;
+
+
+        }
+
+
+    </style>
+</head>
+<body>
+<div class="row mx-auto mt-5 ">
+    <div id="chat-container" class="chat-container border  w-50 col-md-9 mx-auto rounded-4 bg-info p-1">
+        <h1 class="text-center">Discussion </h1>
+        <div class="messages bg-info-subtle border p-2" id="messages"></div>
+        <select id="toUser" class="text-center w-100 mt-2 p-1  rounded-pill  bg-primary-subtle">
+            <option value="">Message publique</option>
+        </select>
+        <input type="text" id="inputMessage" class="text-center w-100 mt-2 p-1 bg-primary-subtle rounded-pill"
+               placeholder="Tapez votre message ici...">
+        <p id="typing"></p>
+    </div>
+    <div id="co" class="chat-container border mx-auto col-md-3 rounded-4 p-1">
+        <p class="text-danger">Les message publique sont en rouge </p>
+         <p class="text-primary">les message privé que l'on reçois sont en bleu </p>
+          <p> Les message privé qu'on envoie sont en noir</p>
+    </div>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+
+
+<script>
+    const socket = io();
+    const messagesDiv = document.getElementById('messages');
+    const toUserSelect = document.getElementById('toUser');
+    const typing = document.getElementById('typing');
+    let userName = prompt("Entrez votre pseudo");
+
+    const userCo = document.getElementById("co");
+
+    socket.emit('utilisateurNom', userName)
+
+    //function append du cours légèrement modifier pour afficher une couleur différente si le message est privé ou publique
+    function appendMessage(sender, message, color) {
+        const messageElement = document.createElement("div");
+        messageElement.textContent = `${sender}: ${message}`;
+        messageElement.style.color = color;
+        messagesDiv.appendChild(messageElement);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    function appendUser(text) {
+        const messageElement2 = document.createElement("div");
+        userCo.appendChild(messageElement2);
+        messageElement2.textContent = text;
+
+
+    }
+
+    // Mise à jour de la liste des utilisateurs
+    socket.on("users-list", (users) => {
+        toUserSelect.innerHTML = '<option value="">Message publique</option>';
+
+        users.forEach(u => {
+            if (u !== userName) { // ne pas s’ajouter soi-même
+                const opt = document.createElement("option");
+                opt.value = u;
+                opt.textContent = u;
+                toUserSelect.appendChild(opt);
+            }
+        });
+    });
+
+    //fonction pour supprimer le message "un utilisateur est en train d'écrire" quand le boite de dialogue est vide depuis un moment
+
+    let lettreExiste = true
+    //On definie lettreExiste = true ici, car les seul moment où son existence change quelque chose est aprés les moments ou on commence à écrire et j'ai galérer à utiliser la variable sans la déclarer en dehors des if et autre.
+    const inputMessage = document.getElementById('inputMessage');
+    inputMessage.addEventListener('input', () => {
+        lettreExiste = true
+        if (inputMessage.value === '') {
+            lettreExiste = false
+            // si inputMessage est vide lettreExiste = false
+        }
+        //tout ça est renvoyer dans l'event ecris
+        socket.emit('ecris', userName, lettreExiste);
+
+
+    })
+
+
+    //Un interval de 10 second pour wipe la box au cas ou un utilisateur s'est déconnecté pendant l'écriture d'un message
+    setInterval(deleteTyping, 10000);
+
+    socket.on("ecrire", (nom, lettreExiste) => {
+        // on récup de l'event écrire le nom de la personne qui écris et si il yq encore des lettres dans sa bar input
+        typing.innerText = nom + " est entrain d'écrire";
+        if (!lettreExiste) { //Si il ya aucune lettre existante on peux vider la box typing qui dit qu'un user écrit
+            deleteTyping();
+        }
+
+    })
+
+    function deleteTyping() {
+
+        typing.textContent = " ";
+
+    }
+
+    // addEventListener pour envoyer le message de l'utilisateur au serveur via web socket lorsqu'il appuie sur entrée
+    inputMessage.addEventListener("keypress", async (e) => {
+        console.log("keypress")
+        if (e.key === "Enter" && inputMessage.value.trim() !== "") {
+            const userMessage = inputMessage.value.trim();
+            const recipient = toUserSelect.value;
+            inputMessage.value = "";
+            if (inputMessage.value === '') {
+                lettreExiste = false
+
+            }
+            socket.emit('ecris', userName, lettreExiste);
+
+            // si recipient est sélectionné, en plus d'existé ça veut dire qu'on veut un message privé sinon on envoie un message public, car personne n'est selectioné
+            if (recipient) {
+                socket.emit("private-message", {recipient, message: userMessage});
+                appendMessage(`(à ${recipient}) ${userName}`, userMessage);
+            } else {
+                socket.emit("chat-message", userMessage);
+            }
+
+        }
+    })
+
+
+    socket.on("chat-message", (message, Name) => {
+        appendMessage(Name, message, "red");
+        console.log(message)
+    })
+
+    // On reçoit le message privé et on l'affiche en bleu
+    socket.on("private-message", (data) => {
+        appendMessage(`(message privé de ${data.quiEnvoie})`, data.message, "blue");
+    });
+
+
+    socket.on("alert", () => {
+        appendUser("Un utilisateur s'est connecté")
+    })
+
+    socket.on("alert2", () => {
+        appendUser("Un utilisateur s'est déconnecté");
+    })
+
+
+</script>
+
+</body>
+</html>
